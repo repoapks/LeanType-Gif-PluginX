@@ -8,8 +8,8 @@
         <package android:name="com.leanbitlab.leantype.offline" />
         <package android:name="com.leanbitlab.leantype.debug" />
         <package android:name="com.leanbitlab.leantype.offline.debug" />
-        <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.whatsapp" />
         <intent>
             <action android:name="com.whatsapp.intent.action.ENABLE_STICKER_PACK" />
         </intent>
@@ -29,7 +29,7 @@
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android:category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
