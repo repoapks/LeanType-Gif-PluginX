@@ -2,28 +2,31 @@ package com.leanbitlab.leantype.gif.storage
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.content.UriMatcher
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import com.leanbitlab.leantype.gif.GifItem
+import android.util.Log
 import java.io.File
 import java.io.FileNotFoundException
 
 class StickerContentProvider : ContentProvider() {
 
     private var uriMatcher: UriMatcher? = null
+    private var authority: String? = null
 
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
-        val authority = "${ctx.packageName}.stickercontentprovider"
+        val auth = "${ctx.packageName}.stickercontentprovider"
+        authority = auth
         uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {
-            addURI(authority, METADATA, METADATA_CODE)
-            addURI(authority, "$METADATA/*", METADATA_CODE_FOR_IDENTIFIER)
-            addURI(authority, "$STICKERS/*", STICKERS_CODE)
-            addURI(authority, "$STICKERS_ASSET/*/*", STICKER_ASSET_CODE)
+            addURI(auth, METADATA, METADATA_CODE)
+            addURI(auth, "$METADATA/*", METADATA_CODE_FOR_IDENTIFIER)
+            addURI(auth, "$STICKERS/*", STICKERS_CODE)
+            addURI(auth, "$STICKERS_ASSET/*/*", STICKER_ASSET_CODE)
         }
         return true
     }
@@ -70,9 +73,10 @@ class StickerContentProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String? {
         val matcher = uriMatcher ?: return null
+        val auth = authority ?: "${context?.packageName}.stickercontentprovider"
         return when (matcher.match(uri)) {
-            METADATA_CODE, METADATA_CODE_FOR_IDENTIFIER -> "vnd.android.cursor.dir/vnd.${context?.packageName}.stickercontentprovider.$METADATA"
-            STICKERS_CODE -> "vnd.android.cursor.dir/vnd.${context?.packageName}.stickercontentprovider.$STICKERS"
+            METADATA_CODE, METADATA_CODE_FOR_IDENTIFIER -> "vnd.android.cursor.dir/vnd.$auth.$METADATA"
+            STICKERS_CODE -> "vnd.android.cursor.dir/vnd.$auth.$STICKERS"
             STICKER_ASSET_CODE -> "image/webp"
             else -> null
         }
@@ -106,10 +110,12 @@ class StickerContentProvider : ContentProvider() {
                     pack.identifier,
                     pack.name,
                     pack.trayFile.name,
+                    DEFAULT_PUBLISHER,
                     "",
                     "",
                     "",
                     "",
+                    pack.imageDataVersion,
                     "0",
                     "0"
                 )
@@ -130,7 +136,7 @@ class StickerContentProvider : ContentProvider() {
                     file.name,
                     EMPTY_EMOJIS_JSON,
                     "",
-                    ""
+                    "0"
                 )
             )
         }
@@ -142,46 +148,62 @@ class StickerContentProvider : ContentProvider() {
         val safeName = File(fileName).name
         if (safeName != fileName) return null
         val pack = getWhatsAppCandidatePacks(ctx).firstOrNull { it.identifier == identifier } ?: return null
-        if (pack.trayFile.name == safeName && pack.trayFile.exists()) {
+        if (pack.trayFile.name == safeName && pack.trayFile.exists() && pack.trayFile.length() > 0L) {
             return pack.trayFile
         }
-        return pack.stickerFiles.firstOrNull { it.name == safeName && it.exists() }
+        return pack.stickerFiles.firstOrNull { it.name == safeName && it.exists() && it.length() > 0L }
     }
 
-    private fun getWhatsAppCandidatePacks(ctx: android.content.Context): List<WhatsAppPackEntry> {
-        val registry = ThumbRegistry(ctx)
-        val items = LocalMediaManager.getItems(ctx, registry)
-        val packOrder = LocalMediaManager.getPackOrder(ctx)
+    private fun getWhatsAppCandidatePacks(ctx: Context): List<WhatsAppPackEntry> {
+        return try {
+            val registry = ThumbRegistry(ctx)
+            val items = LocalMediaManager.getItems(ctx, registry)
+            val packOrder = LocalMediaManager.getPackOrder(ctx)
 
-        val grouped = LinkedHashMap<Pair<Int, String>, MutableList<File>>()
-        for (item in items) {
-            val packName = item.extra?.let { LocalMediaManager.getPackName(File(it)) } ?: continue
-            val file = item.extra?.let(::File) ?: continue
-            if (!file.exists() || !file.extension.equals("webp", ignoreCase = true)) continue
-            val key = item.kind to packName
-            grouped.getOrPut(key) { ArrayList() }.add(file)
-        }
-
-        val sortedKeys = grouped.keys.sortedWith { a, b ->
-            if (a.first != b.first) {
-                a.first.compareTo(b.first)
-            } else {
-                val idxA = packOrder.indexOf(a.second).let { if (it < 0) Int.MAX_VALUE else it }
-                val idxB = packOrder.indexOf(b.second).let { if (it < 0) Int.MAX_VALUE else it }
-                if (idxA != idxB) idxA.compareTo(idxB) else a.second.compareTo(b.second, ignoreCase = true)
+            val grouped = LinkedHashMap<Pair<Int, String>, LinkedHashMap<String, File>>()
+            for (item in items) {
+                val extraPath = item.extra ?: continue
+                val file = File(extraPath)
+                if (!file.exists() || !file.isFile || file.length() <= 0L) continue
+                if (!file.extension.equals("webp", ignoreCase = true)) continue
+                val packName = LocalMediaManager.getPackName(file) ?: continue
+                val key = item.kind to packName
+                val filesByName = grouped.getOrPut(key) { LinkedHashMap() }
+                filesByName.putIfAbsent(file.name, file)
             }
-        }
 
-        return sortedKeys.mapNotNull { (kind, packName) ->
-            val files = grouped[kind to packName].orEmpty()
-            if (files.size !in 3..30) return@mapNotNull null
-            WhatsAppPackEntry(
-                kind = kind,
-                name = packName,
-                identifier = buildPackIdentifier(kind, packName),
-                trayFile = files.first(),
-                stickerFiles = files
-            )
+            val sortedKeys = grouped.keys.sortedWith { a, b ->
+                if (a.first != b.first) {
+                    a.first.compareTo(b.first)
+                } else {
+                    val idxA = packOrder.indexOf(a.second).let { if (it < 0) Int.MAX_VALUE else it }
+                    val idxB = packOrder.indexOf(b.second).let { if (it < 0) Int.MAX_VALUE else it }
+                    if (idxA != idxB) idxA.compareTo(idxB) else a.second.compareTo(b.second, ignoreCase = true)
+                }
+            }
+
+            sortedKeys.mapNotNull { (kind, packName) ->
+                val files = grouped[kind to packName]?.values?.toList().orEmpty()
+                if (files.size !in MIN_WHATSAPP_STICKERS..MAX_WHATSAPP_STICKERS) return@mapNotNull null
+                val versionHash = buildString {
+                    append(files.size)
+                    for (f in files) {
+                        append(':').append(f.name).append(':').append(f.length()).append(':').append(f.lastModified())
+                    }
+                }.hashCode().toUInt().toString(16)
+
+                WhatsAppPackEntry(
+                    kind = kind,
+                    name = packName,
+                    identifier = buildPackIdentifier(kind, packName),
+                    trayFile = files.first(),
+                    stickerFiles = files,
+                    imageDataVersion = versionHash
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to build WhatsApp sticker packs", e)
+            emptyList()
         }
     }
 
@@ -200,10 +222,12 @@ class StickerContentProvider : ContentProvider() {
         val name: String,
         val identifier: String,
         val trayFile: File,
-        val stickerFiles: List<File>
+        val stickerFiles: List<File>,
+        val imageDataVersion: String
     )
 
     companion object {
+        private const val TAG = "StickerContentProvider"
         const val METADATA = "metadata"
         const val STICKERS = "stickers"
         const val STICKERS_ASSET = "stickers_asset"
@@ -213,6 +237,9 @@ class StickerContentProvider : ContentProvider() {
         private const val STICKERS_CODE = 3
         private const val STICKER_ASSET_CODE = 4
 
+        private const val MIN_WHATSAPP_STICKERS = 3
+        private const val MAX_WHATSAPP_STICKERS = 30
+        private const val DEFAULT_PUBLISHER = "LeanType"
         private const val EMPTY_EMOJIS_JSON = "[]"
 
         private val METADATA_COLUMNS = arrayOf(
@@ -224,7 +251,9 @@ class StickerContentProvider : ContentProvider() {
             "sticker_pack_publisher_website",
             "sticker_pack_privacy_policy_website",
             "sticker_pack_license_agreement_website",
-            "image_data_version"
+            "image_data_version",
+            "avoid_cache",
+            "animated_sticker_pack"
         )
 
         private val STICKER_COLUMNS = arrayOf(
