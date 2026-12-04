@@ -574,23 +574,24 @@ class MainActivity : AppCompatActivity() {
      * and launches the official ENABLE_STICKER_PACK intent.
      */
     private fun exportPackToWhatsApp(kind: Int, packName: String) {
-        val packId = LocalMediaManager.packId(kind, packName)
-        val items = LocalMediaManager.getPackItems(applicationContext, packId).orEmpty()
-        val stickerFiles = items.mapNotNull { it.extra?.let(::File) }
+        val candidateFiles = allItems
+            .filter { it.kind == kind && packOf(it) == packName }
+            .mapNotNull { it.extra?.let(::File) }
             .filter { it.exists() && it.extension.equals("webp", ignoreCase = true) }
+            .distinctBy { it.absolutePath }
 
-        if (stickerFiles.size < MIN_WHATSAPP_STICKERS) {
+        if (candidateFiles.size < MIN_WHATSAPP_STICKERS) {
             Toast.makeText(
                 this,
-                "WhatsApp requires at least $MIN_WHATSAPP_STICKERS WebP stickers in \"$packName\" (found ${stickerFiles.size}).",
+                "WhatsApp requires at least $MIN_WHATSAPP_STICKERS WebP stickers in \"$packName\" (found ${candidateFiles.size}).",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
-        if (stickerFiles.size > MAX_WHATSAPP_STICKERS) {
+        if (candidateFiles.size > MAX_WHATSAPP_STICKERS) {
             Toast.makeText(
                 this,
-                "WhatsApp supports up to $MAX_WHATSAPP_STICKERS stickers per pack (found ${stickerFiles.size}).",
+                "WhatsApp supports up to $MAX_WHATSAPP_STICKERS stickers per pack (found ${candidateFiles.size}).",
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -598,25 +599,32 @@ class MainActivity : AppCompatActivity() {
 
         val authority = "$packageName.stickercontentprovider"
         val identifier = buildWhatsAppPackIdentifier(kind, packName)
-        val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
-            putExtra("sticker_pack_id", identifier)
-            putExtra("sticker_pack_authority", authority)
-            putExtra("sticker_pack_name", packName)
-        }
 
-        val targetPackage = listOf("com.whatsapp", "com.whatsapp.w4b")
-            .firstOrNull { pkg ->
-                val pkgIntent = Intent(intent).setPackage(pkg)
-                packageManager.resolveActivity(pkgIntent, 0) != null
+        fun buildEnableIntent(targetPkg: String? = null): Intent =
+            Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra("sticker_pack_id", identifier)
+                putExtra("sticker_pack_authority", authority)
+                putExtra("sticker_pack_name", packName)
+                if (targetPkg != null) setPackage(targetPkg)
             }
 
-        if (targetPackage != null) {
-            intent.setPackage(targetPackage)
-        }
+        val resolvedPackage = listOf("com.whatsapp", "com.whatsapp.w4b")
+            .firstOrNull { pkg ->
+                packageManager.resolveActivity(buildEnableIntent(pkg), 0) != null
+            }
 
+        val launchIntent = buildEnableIntent(resolvedPackage)
         try {
-            startActivity(intent)
+            startActivity(launchIntent)
         } catch (_: ActivityNotFoundException) {
+            if (resolvedPackage != null) {
+                try {
+                    startActivity(buildEnableIntent(null))
+                    return
+                } catch (_: ActivityNotFoundException) {
+                }
+            }
             Toast.makeText(this, "WhatsApp is not installed on this device.", Toast.LENGTH_SHORT).show()
         }
     }
