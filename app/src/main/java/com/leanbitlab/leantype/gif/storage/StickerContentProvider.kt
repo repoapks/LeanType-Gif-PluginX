@@ -8,8 +8,11 @@ import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import android.widget.Toast
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -43,17 +46,23 @@ class StickerContentProvider : ContentProvider() {
         val match = matcher.match(uri)
         Log.d(TAG, "query uri=$uri match=$match")
         return when (match) {
-            METADATA_CODE -> getPackMetadataCursor(targetIdentifier = null)
+            METADATA_CODE -> {
+                showProviderToast("WA query metadata (all)")
+                getPackMetadataCursor(targetIdentifier = null)
+            }
             METADATA_CODE_FOR_IDENTIFIER -> {
                 val identifier = uri.lastPathSegment
+                showProviderToast("WA query metadata: $identifier")
                 getPackMetadataCursor(targetIdentifier = identifier)
             }
             STICKERS_CODE -> {
                 val identifier = uri.pathSegments.getOrNull(1)
+                showProviderToast("WA query stickers: $identifier")
                 getStickersCursor(identifier)
             }
             else -> {
                 Log.e(TAG, "Unknown query URI: $uri")
+                showProviderToast("WA unknown URI: $uri")
                 throw IllegalArgumentException("Unknown URI: $uri")
             }
         }
@@ -63,6 +72,7 @@ class StickerContentProvider : ContentProvider() {
         val matcher = uriMatcher ?: return null
         if (matcher.match(uri) != STICKER_ASSET_CODE) {
             Log.e(TAG, "Unsupported openFile URI: $uri")
+            showProviderToast("WA bad openFile URI")
             throw IllegalArgumentException("Unsupported URI for openFile: $uri")
         }
         val segments = uri.pathSegments
@@ -71,9 +81,11 @@ class StickerContentProvider : ContentProvider() {
         val file = resolveStickerFile(identifier, fileName)
         if (file == null) {
             Log.e(TAG, "Sticker file not found for pack=$identifier file=$fileName")
+            showProviderToast("Missing file: $fileName")
             throw FileNotFoundException("Sticker file not found: $fileName")
         }
         Log.d(TAG, "openFile pack=$identifier file=${file.name} size=${file.length()}")
+        showProviderToast("WA openFile: ${file.name} (${file.length()}B)")
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
@@ -103,6 +115,13 @@ class StickerContentProvider : ContentProvider() {
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
         throw UnsupportedOperationException("Update is not supported")
+    }
+
+    private fun showProviderToast(msg: String) {
+        val ctx = context?.applicationContext ?: return
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun getPackMetadataCursor(targetIdentifier: String?): Cursor {
@@ -144,6 +163,7 @@ class StickerContentProvider : ContentProvider() {
         val pack = getWhatsAppCandidatePacks(ctx).firstOrNull { it.identifier == identifier }
         if (pack == null) {
             Log.e(TAG, "getStickersCursor pack not found for identifier=$identifier")
+            showProviderToast("Pack not found: $identifier")
             return cursor
         }
 
@@ -219,6 +239,7 @@ class StickerContentProvider : ContentProvider() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to build WhatsApp sticker packs", e)
+            showProviderToast("Pack build error: ${e.javaClass.simpleName}")
             emptyList()
         }
     }
