@@ -609,24 +609,16 @@ class MainActivity : AppCompatActivity() {
                 if (targetPkg != null) setPackage(targetPkg)
             }
 
-        val resolvedPackage = listOf("com.whatsapp", "com.whatsapp.w4b")
-            .firstOrNull { pkg ->
-                packageManager.resolveActivity(buildEnableIntent(pkg), 0) != null
+        val candidates = listOf("com.whatsapp", "com.whatsapp.w4b", null)
+        for (pkg in candidates) {
+            try {
+                startActivity(buildEnableIntent(pkg))
+                return
+            } catch (_: ActivityNotFoundException) {
             }
-
-        val launchIntent = buildEnableIntent(resolvedPackage)
-        try {
-            startActivity(launchIntent)
-        } catch (_: ActivityNotFoundException) {
-            if (resolvedPackage != null) {
-                try {
-                    startActivity(buildEnableIntent(null))
-                    return
-                } catch (_: ActivityNotFoundException) {
-                }
-            }
-            Toast.makeText(this, "WhatsApp is not installed on this device.", Toast.LENGTH_SHORT).show()
         }
+
+        Toast.makeText(this, "WhatsApp is not installed on this device.", Toast.LENGTH_SHORT).show()
     }
 
     private fun buildWhatsAppPackIdentifier(kind: Int, packName: String): String {
