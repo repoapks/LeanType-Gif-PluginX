@@ -1,5 +1,6 @@
 package com.leanbitlab.leantype.gif
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -324,7 +325,6 @@ class MainActivity : AppCompatActivity() {
         else -> "GIFs"
     }
 
-
     private fun openCategory(kind: Int) {
         openKind = kind
         openPack = null
@@ -530,7 +530,7 @@ class MainActivity : AppCompatActivity() {
     private fun isAutoplayEnabled(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(PREF_AUTOPLAY, false)
 
-    /** Actions for a chip of the open category on long press: rename, move or delete a pack; delete All / No pack. */
+    /** Actions for a chip of the open category on long press: export to WhatsApp, rename, move or delete a pack; delete All / No pack. */
     private fun showPackActionsDialog(anchor: View, pack: String?) {
         val kind = openKind ?: return
         if (pack == null || pack == NO_PACK) {
@@ -545,6 +545,9 @@ class MainActivity : AppCompatActivity() {
         val index = packs.indexOf(pack)
         if (index < 0) return
         val actions = ArrayList<PackAction>()
+        actions.add(PackAction("Add to WhatsApp", android.R.drawable.ic_menu_share) {
+            exportPackToWhatsApp(kind, pack)
+        })
         actions.add(PackAction("Rename pack", R.drawable.ic_edit) {
             showTextInputDialog("Pack Name", "Pack name", pack, "Rename") { name ->
                 scope.launch {
@@ -564,6 +567,68 @@ class MainActivity : AppCompatActivity() {
         if (index < packs.size - 1) actions.add(PackAction("Move right", R.drawable.ic_arrow_forward) { movePack(packs, pack, 1) })
         actions.add(PackAction("Delete pack", R.drawable.ic_delete, true) { showDeleteGroupDialog(pack) })
         showActionsPopup(anchor, actions)
+    }
+
+    /**
+     * Validates a pack's WebP items against WhatsApp's sticker pack constraints (3..30 stickers)
+     * and launches the official ENABLE_STICKER_PACK intent.
+     */
+    private fun exportPackToWhatsApp(kind: Int, packName: String) {
+        val packId = LocalMediaManager.packId(kind, packName)
+        val items = LocalMediaManager.getPackItems(applicationContext, packId).orEmpty()
+        val stickerFiles = items.mapNotNull { it.extra?.let(::File) }
+            .filter { it.exists() && it.extension.equals("webp", ignoreCase = true) }
+
+        if (stickerFiles.size < MIN_WHATSAPP_STICKERS) {
+            Toast.makeText(
+                this,
+                "WhatsApp requires at least $MIN_WHATSAPP_STICKERS WebP stickers in \"$packName\" (found ${stickerFiles.size}).",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if (stickerFiles.size > MAX_WHATSAPP_STICKERS) {
+            Toast.makeText(
+                this,
+                "WhatsApp supports up to $MAX_WHATSAPP_STICKERS stickers per pack (found ${stickerFiles.size}).",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val authority = "$packageName.stickercontentprovider"
+        val identifier = buildWhatsAppPackIdentifier(kind, packName)
+        val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
+            putExtra("sticker_pack_id", identifier)
+            putExtra("sticker_pack_authority", authority)
+            putExtra("sticker_pack_name", packName)
+        }
+
+        val targetPackage = listOf("com.whatsapp", "com.whatsapp.w4b")
+            .firstOrNull { pkg ->
+                val pkgIntent = Intent(intent).setPackage(pkg)
+                packageManager.resolveActivity(pkgIntent, 0) != null
+            }
+
+        if (targetPackage != null) {
+            intent.setPackage(targetPackage)
+        }
+
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "WhatsApp is not installed on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun buildWhatsAppPackIdentifier(kind: Int, packName: String): String {
+        val slug = packName.lowercase()
+            .replace(Regex("[^a-z0-9_-]+"), "_")
+            .trim('_', '-')
+            .take(24)
+            .ifEmpty { "pack" }
+        val hash = "${kind}:${packName}".hashCode().toUInt().toString(16)
+        return "lt_${kind}_${slug}_$hash"
     }
 
     private class PackAction(val label: String, val icon: Int, val destructive: Boolean = false, val run: () -> Unit)
@@ -1039,6 +1104,8 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_AUTOPLAY = "autoplay_previews"
         /** Longest side, in px, animated tiles are decoded at; far below the source size to keep decoding cheap. */
         private const val LIVE_SIZE = 256
+        private const val MIN_WHATSAPP_STICKERS = 3
+        private const val MAX_WHATSAPP_STICKERS = 30
 
         @Volatile
         private var sharedThumbLoader: ImageLoader? = null
