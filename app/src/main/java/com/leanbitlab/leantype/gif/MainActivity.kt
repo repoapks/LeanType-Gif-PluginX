@@ -611,7 +611,7 @@ class MainActivity : AppCompatActivity() {
 
         Toast.makeText(this, "Sending pack ($identifier)...", Toast.LENGTH_SHORT).show()
 
-        val candidates = listOf("com.whatsapp", "com.whatsapp.w4b", null)
+        val candidates = listOf("com.whatsapp.w4b", "com.whatsapp", null)
         for (pkg in candidates) {
             try {
                 startActivity(buildEnableIntent(pkg))
