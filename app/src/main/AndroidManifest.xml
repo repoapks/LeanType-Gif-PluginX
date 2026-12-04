@@ -8,6 +8,8 @@
         <package android:name="com.leanbitlab.leantype.offline" />
         <package android:name="com.leanbitlab.leantype.debug" />
         <package android:name="com.leanbitlab.leantype.offline.debug" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
     </queries>
 
     <application
@@ -58,6 +60,13 @@
             android:authorities="com.leanbitlab.leantype.gif.thumbs"
             android:exported="true"
             android:grantUriPermissions="false" />
+
+        <provider
+            android:name=".storage.StickerContentProvider"
+            android:authorities="${applicationId}.stickercontentprovider"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
 
     </application>
 
