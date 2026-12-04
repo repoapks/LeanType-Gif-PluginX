@@ -28,6 +28,7 @@ class StickerContentProvider : ContentProvider() {
             addURI(auth, "$STICKERS/*", STICKERS_CODE)
             addURI(auth, "$STICKERS_ASSET/*/*", STICKER_ASSET_CODE)
         }
+        Log.d(TAG, "Initialized with authority=$auth")
         return true
     }
 
@@ -39,7 +40,9 @@ class StickerContentProvider : ContentProvider() {
         sortOrder: String?
     ): Cursor? {
         val matcher = uriMatcher ?: return null
-        return when (matcher.match(uri)) {
+        val match = matcher.match(uri)
+        Log.d(TAG, "query uri=$uri match=$match")
+        return when (match) {
             METADATA_CODE -> getPackMetadataCursor(targetIdentifier = null)
             METADATA_CODE_FOR_IDENTIFIER -> {
                 val identifier = uri.lastPathSegment
@@ -49,20 +52,28 @@ class StickerContentProvider : ContentProvider() {
                 val identifier = uri.pathSegments.getOrNull(1)
                 getStickersCursor(identifier)
             }
-            else -> throw IllegalArgumentException("Unknown URI: $uri")
+            else -> {
+                Log.e(TAG, "Unknown query URI: $uri")
+                throw IllegalArgumentException("Unknown URI: $uri")
+            }
         }
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         val matcher = uriMatcher ?: return null
         if (matcher.match(uri) != STICKER_ASSET_CODE) {
+            Log.e(TAG, "Unsupported openFile URI: $uri")
             throw IllegalArgumentException("Unsupported URI for openFile: $uri")
         }
         val segments = uri.pathSegments
         val identifier = segments.getOrNull(1) ?: throw FileNotFoundException("Missing pack identifier")
         val fileName = segments.getOrNull(2) ?: throw FileNotFoundException("Missing sticker file name")
         val file = resolveStickerFile(identifier, fileName)
-            ?: throw FileNotFoundException("Sticker file not found: $fileName")
+        if (file == null) {
+            Log.e(TAG, "Sticker file not found for pack=$identifier file=$fileName")
+            throw FileNotFoundException("Sticker file not found: $fileName")
+        }
+        Log.d(TAG, "openFile pack=$identifier file=${file.name} size=${file.length()}")
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
@@ -104,6 +115,7 @@ class StickerContentProvider : ContentProvider() {
             allPacks
         }
 
+        Log.d(TAG, "getPackMetadataCursor target=$targetIdentifier matched=${filtered.size} total=${allPacks.size}")
         for (pack in filtered) {
             cursor.addRow(
                 arrayOf(
@@ -129,14 +141,18 @@ class StickerContentProvider : ContentProvider() {
         val cursor = MatrixCursor(STICKER_COLUMNS)
         if (identifier == null) return cursor
 
-        val pack = getWhatsAppCandidatePacks(ctx).firstOrNull { it.identifier == identifier } ?: return cursor
+        val pack = getWhatsAppCandidatePacks(ctx).firstOrNull { it.identifier == identifier }
+        if (pack == null) {
+            Log.e(TAG, "getStickersCursor pack not found for identifier=$identifier")
+            return cursor
+        }
+
+        Log.d(TAG, "getStickersCursor pack=$identifier count=${pack.stickerFiles.size}")
         for (file in pack.stickerFiles) {
             cursor.addRow(
                 arrayOf(
                     file.name,
-                    EMPTY_EMOJIS_JSON,
-                    "",
-                    "0"
+                    EMPTY_EMOJIS_JSON
                 )
             )
         }
@@ -258,9 +274,7 @@ class StickerContentProvider : ContentProvider() {
 
         private val STICKER_COLUMNS = arrayOf(
             "sticker_file_name",
-            "sticker_emojis",
-            "sticker_accessibility_text",
-            "sticker_animation_duration_ms"
+            "sticker_emojis"
         )
     }
 }
